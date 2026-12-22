@@ -3,8 +3,6 @@ import type { Row } from './batch.js';
 import { languageName } from './parse/languages.js';
 import type { Source } from './parse/stream.js';
 
-type SourceRow = Availability['sources'][number];
-
 const MAX_SUBTITLE_LANGUAGES = 25;
 
 export function audioLabel(source: Pick<Source, 'audio' | 'likelyAudio' | 'hasUnlistedAudio'>): string {
@@ -14,7 +12,7 @@ export function audioLabel(source: Pick<Source, 'audio' | 'likelyAudio' | 'hasUn
   return [...stated, ...likely, ...more].join(' + ') || 'language not stated';
 }
 
-function describeSource(source: Omit<SourceRow, 'certainty'>): string {
+function describeSource(source: Source): string {
   const parts = [
     [source.quality ?? 'unknown quality', ...source.tags].join(' '),
     `audio: ${audioLabel(source)}`,
@@ -69,6 +67,7 @@ export function formatAvailability(result: Availability): string {
     const watched = library.timesWatched > 0 ? `watched ${library.timesWatched} time(s)` : 'not marked as watched';
     lines.push(`Library: ${library.inLibrary ? 'yes' : 'no'}, ${watched}.`);
   }
+  if (title.seasons) lines.push(`Seasons in the catalog: ${title.seasons}.`);
   if (title.originalLanguage) lines.push(`Original language: ${languageName(title.originalLanguage)}.`);
   if (result.totalSources > 0) {
     const languages = [
@@ -87,10 +86,11 @@ export function formatAvailability(result: Availability): string {
   if (result.services.length > 0) {
     lines.push('', 'Streaming services:', ...result.services.map((s) => `- ${s.name}: ${s.offer || 'see link'} ${s.url}`));
   }
-  if (result.sources.length > 0) {
-    lines.push('', `Matching sources (${result.sources.length} of ${result.matchingSources}):`, ...result.sources.map((s) => `- ${describeSource(s)}`));
+  if (result.otherSources.length > 0) {
+    const hidden = result.matchingSources - 1 - result.otherSources.length;
+    lines.push('', `Other matching sources${hidden > 0 ? ` (${hidden} more, raise the limit to see them)` : ''}:`, ...result.otherSources.map(({ source, certainty }) => `- ${certainty && certainty !== 'stated' ? `(language ${certainty}) ` : ''}${describeSource(source)}`));
   }
-  lines.push('', 'Addons checked:', ...result.addons.map((a) => `- ${a.name}: ${a.streams} result(s)`));
+  lines.push('', `Addons checked: ${result.addons.map((a) => `${a.name} (${a.streams})`).join(', ') || 'none'}.`);
   if (result.problems.length > 0) lines.push('', ...result.problems.map((problem) => `Incomplete: ${problem}`));
   if (result.notes.length > 0) lines.push('', ...result.notes.map((note) => `Note: ${note}`));
   lines.push('', `Open in Stremio: ${result.openInStremio}`);
@@ -106,7 +106,9 @@ export function formatTable(intro: string, rows: readonly Row[], notes: readonly
   const body = rows.map((row) => {
     const status = row.status === 'available' && row.certainty && row.certainty !== 'stated' ? `available (language ${row.certainty})` : row.status;
     const best = [row.quality, row.sizeGB === null ? null : `${row.sizeGB} GB`].filter(Boolean).join(', ');
-    return `| ${[row.label, status, best, row.audio ?? '', row.addon ?? '', row.comment].map(cell).join(' | ')} |`;
+    // The id lets the next question target the same title.
+    const label = row.id && !intro.includes(row.id) ? `${row.label} [${row.id}]` : row.label;
+    return `| ${[label, status, best, row.audio ?? '', row.addon ?? '', row.comment].map(cell).join(' | ')} |`;
   });
   return [
     `${intro} ${summary}.`,

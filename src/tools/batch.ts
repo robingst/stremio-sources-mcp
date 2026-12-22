@@ -1,7 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/server';
 import * as z from 'zod/v4';
 import { mergeWanted, selectAddons } from '../availability.js';
-import { checkMany, emptyRow, mapLimit, TableSchema, type BatchItem, type Row } from '../batch.js';
+import { checkMany, emptyRow, mapLimit, type BatchItem, type Row } from '../batch.js';
 import { formatTable, formatTitle } from '../format.js';
 import { HttpError, UserError } from '../http.js';
 import { nextToWatch, pickCandidates } from '../library.js';
@@ -15,10 +15,7 @@ const MAX_EPISODES = 30;
 const MAX_LIBRARY_CANDIDATES = 40;
 const PARALLEL_LOOKUPS = 5;
 
-const TABLE_TOOL = {
-  outputSchema: TableSchema,
-  annotations: { readOnlyHint: true, openWorldHint: true },
-} as const;
+const READ_ONLY = { readOnlyHint: true, openWorldHint: true } as const;
 
 /** What the rows are judged on: the arguments, completed by the saved preferences. */
 async function prepare(context: Context, input: Parameters<typeof readWanted>[0] & { addon?: string | undefined }) {
@@ -32,9 +29,7 @@ async function prepare(context: Context, input: Parameters<typeof readWanted>[0]
   };
 }
 
-function answer(intro: string, rows: Row[], notes: string[]) {
-  return { ...text(formatTable(intro, rows, notes)), structuredContent: { rows, notes } };
-}
+const answer = (intro: string, rows: Row[], notes: string[]) => text(formatTable(intro, rows, notes));
 
 const criteria = (wanted: Parameters<typeof describeWanted>[0]) => (isEmpty(wanted) ? 'Any source counts.' : `Looking for: ${describeWanted(wanted)}.`);
 
@@ -50,7 +45,7 @@ export function registerBatchTools(server: McpServer, context: Context): void {
   server.registerTool(
     'check_season',
     {
-      ...TABLE_TOOL,
+      annotations: READ_ONLY,
       title: 'Check a season',
       description: `Checks every episode of a season on the user's Stremio and returns one row per episode with the best source. Use it for "is season 2 complete in French?". ${MAX_EPISODES} episodes at most per call.`,
       inputSchema: z.object({
@@ -64,8 +59,10 @@ export function registerBatchTools(server: McpServer, context: Context): void {
       }),
     },
     guarded(async (input) => {
-      const { base, wanted } = await prepare(context, input);
-      const { details, isCertain, others } = await resolveTitle({ title: input.title, imdbId: input.imdb_id, year: input.year, type: 'series' });
+      const [{ base, wanted }, { details, isCertain, others }] = await Promise.all([
+        prepare(context, input),
+        resolveTitle({ title: input.title, imdbId: input.imdb_id, year: input.year, type: 'series' }),
+      ]);
       const season = details.episodes.filter((e) => e.season === input.season).sort((a, b) => a.episode - b.episode);
       if (season.length === 0) {
         const known = [...new Set(details.episodes.map((e) => e.season))].sort((a, b) => a - b);
@@ -87,7 +84,7 @@ export function registerBatchTools(server: McpServer, context: Context): void {
   server.registerTool(
     'compare_titles',
     {
-      ...TABLE_TOOL,
+      annotations: READ_ONLY,
       title: 'Compare titles',
       description: `Checks up to ${MAX_TITLES} movies or series at once on the user's Stremio and returns one row per title. Use it for "which of these can I watch in French?". Series are judged on their first episode.`,
       inputSchema: z.object({
@@ -117,7 +114,7 @@ export function registerBatchTools(server: McpServer, context: Context): void {
   server.registerTool(
     'what_to_watch',
     {
-      ...TABLE_TOOL,
+      annotations: READ_ONLY,
       title: 'What to watch',
       description:
         "Suggests what to watch now from the user's own Stremio library: titles in progress and titles saved but never watched, with their availability. For a series, checks the episode to watch next. Use it for \"what can I watch tonight?\".",

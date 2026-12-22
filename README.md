@@ -24,7 +24,7 @@ Download [stremio-sources-mcp.mcpb](https://github.com/robingst/stremio-sources-
 **Claude Code** (Node.js 22.12 or later)
 
 ```bash
-claude mcp add --scope user stremio -- npx -y github:robingst/stremio-sources-mcp
+claude mcp add --scope user stremio -- npx -y https://github.com/robingst/stremio-sources-mcp/releases/download/v0.3.0/stremio-sources-mcp.tgz
 ```
 
 **Other clients** (Node.js 22.12 or later)
@@ -34,11 +34,13 @@ claude mcp add --scope user stremio -- npx -y github:robingst/stremio-sources-mc
   "mcpServers": {
     "stremio": {
       "command": "npx",
-      "args": ["-y", "github:robingst/stremio-sources-mcp"]
+      "args": ["-y", "https://github.com/robingst/stremio-sources-mcp/releases/download/v0.3.0/stremio-sources-mcp.tgz"]
     }
   }
 }
 ```
+
+It is a single file of about 0.5 MB, with no dependencies to install. To update, put the new version number in the address. To always follow the latest code instead, use `github:robingst/stremio-sources-mcp`: the first start takes longer because it builds the server on your computer.
 
 ## Connect your account
 
@@ -47,7 +49,7 @@ Ask Claude to "connect my Stremio". It gives you a `link.stremio.com` address: o
 You can also do it from a terminal:
 
 ```bash
-npx -y github:robingst/stremio-sources-mcp login
+npx -y https://github.com/robingst/stremio-sources-mcp/releases/download/v0.3.0/stremio-sources-mcp.tgz login
 ```
 
 **Without an account**, list the addons to query yourself:
@@ -68,7 +70,7 @@ npx -y github:robingst/stremio-sources-mcp login
 
 | Tool | Purpose |
 |---|---|
-| `check_availability` | One movie or episode: recommended source, all sources, languages, subtitles, streaming services |
+| `check_availability` | One movie or episode: recommended source, the next best ones, languages, subtitles, streaming services |
 | `check_season` | Every episode of a season, one row each |
 | `compare_titles` | Up to 15 titles, one row each |
 | `what_to_watch` | Titles in progress or never watched in your library, by type, genre and time available |
@@ -100,14 +102,16 @@ The checks accept `language`, `subtitles`, `min_quality` and `max_size_gb`. In `
 
 - The Stremio key is saved in `~/.config/stremio-sources-mcp/auth.json`, readable by your user only.
 - Requests go to Stremio, to your own addons, and to Wikidata, which only receives IMDb ids to find the original language. There is no telemetry.
-- Your preferences are saved next to the key, on your computer only.
+- Your preferences are saved next to the key, on your computer only. So are the original languages already found, with the IMDb ids of the titles you asked about: delete `original-languages.json` to forget them.
 - Addon URLs and playback links often contain private keys (debrid services). They are never sent to the model, nor printed in errors.
 
 ## Limits
 
 - Languages come from what addons and release names declare. They can be wrong, and deduced languages are only probable.
 - Streaming service offers do not state their languages.
-- To stay polite with addons, each one gets three requests at a time, and a one-minute pause after repeated failures.
+- An addon has six seconds to answer. After that you get the other answers, marked as incomplete; the late one is kept, so asking again a moment later completes it.
+- To stay polite with addons, each one gets three requests at a time, and a one-minute pause after three failures or late answers.
+- Answers are kept for ten minutes and the addon list for one minute. Asking Claude to list your addons refreshes the list.
 - Addons that still use the old `stremio/v1` protocol are listed but not queried.
 
 ## Looking for more?
@@ -121,10 +125,10 @@ npm install
 npm test
 npm run typecheck
 npm run build
-npm run bundle   # Claude Desktop bundle, in build/
+npm run bundle   # npm package and Claude Desktop bundle, in build/
 ```
 
-To release: change `version` in `package.json`, then push a matching `v*` tag. The workflow builds the bundle, creates the GitHub release and publishes to the [MCP Registry](https://registry.modelcontextprotocol.io).
+To release: change `version` in `package.json` and in the addresses of this README (a test checks them), then push a matching `v*` tag. The workflow builds the packages, creates the GitHub release and publishes to the [MCP Registry](https://registry.modelcontextprotocol.io).
 
 ## Disclaimer
 

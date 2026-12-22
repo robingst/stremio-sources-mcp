@@ -1,24 +1,20 @@
-import * as z from 'zod/v4';
 import { checkAvailability, isFuture, type Availability, type Request, type Services } from './availability.js';
-import { CERTAINTIES } from './matching.js';
+import type { Certainty } from './matching.js';
 import { audioLabel } from './format.js';
 
-export const STATUSES = ['available', 'partial', 'streaming service only', 'not found', 'unknown', 'not released', 'title not found'] as const;
-
-export const RowSchema = z.object({
-  label: z.string(),
-  id: z.string().nullable(),
-  status: z.enum(STATUSES).describe('"partial": a source exists but misses a wish. "unknown": the check is incomplete, see the comment'),
-  certainty: z.enum(CERTAINTIES).nullable().describe('How sure the language is'),
-  quality: z.string().nullable(),
-  audio: z.string().nullable(),
-  sizeGB: z.number().nullable(),
-  addon: z.string().nullable(),
-  comment: z.string(),
-});
-export type Row = z.infer<typeof RowSchema>;
-
-export const TableSchema = z.object({ rows: z.array(RowSchema), notes: z.array(z.string()) });
+export interface Row {
+  label: string;
+  id: string | null;
+  /** "partial": a source exists but misses a wish. "unknown": the check is incomplete, see the comment */
+  status: 'available' | 'partial' | 'streaming service only' | 'not found' | 'unknown' | 'not released' | 'title not found';
+  /** How sure the language is */
+  certainty: Certainty | null;
+  quality: string | null;
+  audio: string | null;
+  sizeGB: number | null;
+  addon: string | null;
+  comment: string;
+}
 
 const MAX_PARALLEL = 4;
 
@@ -83,7 +79,8 @@ export interface BatchItem extends Omit<Request, 'limit'> {
 }
 
 export async function checkMany(items: readonly BatchItem[], services: Services): Promise<Row[]> {
-  await services.originals.load(items.map((item) => item.details.id));
+  // One request for all the titles, which each check then waits for a moment.
+  void services.originals.load(items.map((item) => item.details.id));
   return mapLimit(items, MAX_PARALLEL, async ({ label, ...request }) => {
     const { details, season, episode } = request;
     const released =

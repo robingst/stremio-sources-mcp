@@ -1,7 +1,8 @@
 import type { McpServer } from '@modelcontextprotocol/server';
 import * as z from 'zod/v4';
-import { AvailabilitySchema, checkAvailability, selectAddons } from '../availability.js';
+import { checkAvailability, selectAddons } from '../availability.js';
 import { formatAvailability, formatTitle } from '../format.js';
+import { SessionExpiredError } from '../http.js';
 import { loadPreferences } from '../preferences.js';
 import { searchTitles } from '../stremio/cinemeta.js';
 import { guarded, loadAddons, resolveTitle, text, type Context } from './context.js';
@@ -13,7 +14,7 @@ export function registerAvailabilityTools(server: McpServer, context: Context): 
     {
       title: 'Check availability',
       description:
-        "Checks whether one movie or one episode is available on the user's Stremio. Asks every installed addon and returns a recommended source, all the sources with audio languages, quality, size and seeders, the subtitles and the streaming services. The saved preferences guide the recommendation; the arguments filter the list.",
+        "Checks whether one movie or one episode is available on the user's Stremio. Asks every installed addon and returns a recommended source, the next best ones with audio languages, quality, size and seeders, the subtitles and the streaming services. The saved preferences guide the recommendation; the arguments filter the list.",
       inputSchema: z.object({
         title: TitleInput,
         imdb_id: ImdbInput,
@@ -23,34 +24,36 @@ export function registerAvailabilityTools(server: McpServer, context: Context): 
         episode: z.number().int().min(0).optional(),
         ...WANTED_INPUTS,
         addon: AddonInput,
-        limit: z.number().int().min(1).max(50).default(10).describe('Number of sources to list'),
+        limit: z.number().int().min(1).max(50).default(5).describe('Number of sources to list besides the recommended one'),
       }),
-      outputSchema: AvailabilitySchema,
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
     guarded(async (input) => {
       const filter = readWanted(input);
-      const { addons, unreadable, authKey } = await loadAddons(context);
-      const selected = selectAddons(addons, input.addon);
       const type = input.type ?? (input.season !== undefined || input.episode !== undefined ? 'series' : undefined);
-      const [{ details, isCertain, others }, preferences] = await Promise.all([
+      const [{ addons, unreadable, authKey }, { details, isCertain, others }, preferences] = await Promise.all([
+        loadAddons(context),
         resolveTitle({ title: input.title, imdbId: input.imdb_id, type, year: input.year }),
         loadPreferences(context.env),
       ]);
-      // The library is a bonus: its failure must not hide the sources.
-      const library = authKey ? await context.account.libraryStatus(authKey, details.id).catch(() => null) : null;
-      const result = await checkAvailability(
-        {
-          details, isCertain, others, library, filter, preferences,
-          season: input.season,
-          episode: input.episode,
-          addons: selected,
-          unreadableAddons: input.addon ? 0 : unreadable,
-          limit: input.limit,
-        },
-        context,
-      );
-      return { ...text(formatAvailability(result)), structuredContent: result };
+      const request = {
+        details, isCertain, others, filter, preferences,
+        season: input.season,
+        episode: input.episode,
+        addons: selectAddons(addons, input.addon),
+        unreadableAddons: input.addon ? 0 : unreadable,
+        limit: input.limit,
+      };
+      const [result, library] = await Promise.all([
+        checkAvailability(request, context),
+        // The library is a bonus: its failure must not hide the sources.
+        authKey ? context.account.libraryStatus(authKey, details.id).catch((error: unknown) => {
+          if (!(error instanceof SessionExpiredError)) return null;
+          context.addonList = null;
+          throw error;
+        }) : null,
+      ]);
+      return text(formatAvailability({ ...result, library }));
     }),
   );
 

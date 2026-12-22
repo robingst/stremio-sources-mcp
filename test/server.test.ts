@@ -8,6 +8,23 @@ import type { Availability } from '../src/availability.js';
 import type { Row } from '../src/batch.js';
 import { createServer } from '../src/server.js';
 
+// The tools only answer with text. The tests also look at what the text was made from.
+const seen = vi.hoisted(() => ({ availability: null as unknown, rows: null as unknown }));
+vi.mock('../src/format.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../src/format.js')>();
+  return {
+    ...real,
+    formatAvailability: (result: Availability) => {
+      seen.availability = result;
+      return real.formatAvailability(result);
+    },
+    formatTable: (intro: string, rows: readonly Row[], notes: readonly string[]) => {
+      seen.rows = rows;
+      return real.formatTable(intro, rows, notes);
+    },
+  };
+});
+
 type Route = (body: Record<string, unknown> | null) => unknown;
 
 const ADDON = 'https://addon.test/PRIVATE-KEY';
@@ -28,12 +45,13 @@ async function connect(env: NodeJS.ProcessEnv): Promise<void> {
 }
 
 async function call(name: string, args: Record<string, unknown> = {}) {
+  Object.assign(seen, { availability: null, rows: null });
   const result = await client.callTool({ name, arguments: args });
   const [content] = result.content as Array<{ text: string }>;
-  return { text: content?.text ?? '', isError: result.isError === true, data: result.structuredContent as Availability };
+  return { text: content?.text ?? '', isError: result.isError === true, data: seen.availability as Availability, rows: seen.rows as Row[] };
 }
 
-const rowsOf = (result: { data: unknown }) => (result.data as { rows: Row[] }).rows;
+const rowsOf = (result: { rows: Row[] }) => result.rows;
 
 beforeEach(async () => {
   configHome = await mkdtemp(join(tmpdir(), 'stremio-sources-'));
@@ -86,8 +104,8 @@ test('reports languages, qualities, subtitles, library and addon failures', asyn
   });
   expect(data.audioLanguages.map((l) => l.code).sort()).toEqual(['en', 'fr']);
   expect(data.subtitleLanguages[0]).toEqual({ code: 'fr', name: 'French', count: 2 });
-  expect(data.sources.map((s) => s.quality)).toEqual(['2160p', '1080p', '720p']);
-  expect(data.addons).toContainEqual({ name: 'Broken', streams: 0, problem: 'HTTP 404' });
+  expect(data.recommendation?.source.quality).toBe('2160p');
+  expect(data.otherSources.map(({ source }) => source.quality)).toEqual(['1080p', '720p']);
   expect(data.problems).toEqual(['Broken: HTTP 404', '1 installed addon(s) could not be read']);
   expect(text).toMatch(/^AVAILABLE: Dune/);
   expect(text).toContain('1 installed addon(s) could not be read');
@@ -109,7 +127,7 @@ test('flags homonyms as uncertain when no year is given', async () => {
 test('filters by language and quality', async () => {
   await connect({ STREMIO_AUTH_KEY: 'k' });
   const french = await call('check_availability', { imdb_id: 'tt1', language: 'French' });
-  expect(french.data.sources.map((s) => s.audio)).toEqual([['fr']]);
+  expect(french.data).toMatchObject({ matchingSources: 1, otherSources: [], recommendation: { source: { audio: ['fr'] } } });
   const none = await call('check_availability', { imdb_id: 'tt1', language: 'fr', min_quality: '2160p' });
   expect(none.data.isAvailable).toBe(false);
   expect(none.text).toMatch(/^NOTHING FOUND, but the check is incomplete.*3 other source/);
@@ -133,7 +151,7 @@ test('does not claim "not available" when an addon failed', async () => {
 test('checks the requested episode', async () => {
   await connect({ STREMIO_AUTH_KEY: 'k' });
   const { data } = await call('check_availability', { imdb_id: 'tt9', season: 2, episode: 3 });
-  expect(data).toMatchObject({ isAvailable: true, episode: { name: 'Third' }, title: { seasons: 2 } });
+  expect(data).toMatchObject({ isAvailable: true, episode: { name: 'Third' } });
 });
 
 test.each([
@@ -193,7 +211,7 @@ test('an addon answer without a stream list is a failure', async () => {
   routes[`${ADDON}/stream/movie/tt1.json`] = () => ({});
   await connect({ STREMIO_AUTH_KEY: 'k' });
   const { data } = await call('check_availability', { imdb_id: 'tt1' });
-  expect(data.addons[0]).toEqual({ name: 'Main', streams: 0, problem: 'unreadable response' });
+  expect(data.problems).toContain('Main: unreadable response');
 });
 
 test('one malformed stream does not hide the others', async () => {
@@ -329,4 +347,55 @@ test('an error message served as a stream is not cached', async () => {
   expect((await call('check_availability', { imdb_id: 'tt1' })).data.totalSources).toBe(0);
   routes[`${ADDON}/stream/movie/tt1.json`] = working;
   expect((await call('check_availability', { imdb_id: 'tt1' })).data.totalSources).toBe(3);
+});
+
+test('answers with text only, and describes tools briefly', async () => {
+  await connect({ STREMIO_AUTH_KEY: 'k' });
+  const { tools } = await client.listTools();
+  expect(tools.every((tool) => tool.outputSchema === undefined)).toBe(true);
+  expect(JSON.stringify(tools).length).toBeLessThan(9500);
+  expect((await client.callTool({ name: 'check_availability', arguments: { imdb_id: 'tt1' } })).structuredContent).toBeUndefined();
+});
+
+test('reads the addon list once a minute, but list_addons is always fresh', async () => {
+  let reads = 0;
+  routes['https://api.strem.io/api/addonCollectionGet'] = () => {
+    reads += 1;
+    return { result: { addons: [addon('Main', ADDON)] } };
+  };
+  await connect({ STREMIO_AUTH_KEY: 'k' });
+  await call('check_availability', { imdb_id: 'tt1' });
+  await call('check_availability', { imdb_id: 'tt1' });
+  expect(reads).toBe(1);
+  await call('list_addons');
+  expect(reads).toBe(2);
+});
+
+test('does not remember a failed addon list', async () => {
+  const working = routes['https://api.strem.io/api/addonCollectionGet'] as Route;
+  delete routes['https://api.strem.io/api/addonCollectionGet'];
+  await connect({ STREMIO_AUTH_KEY: 'k' });
+  expect((await call('check_availability', { imdb_id: 'tt1' })).isError).toBe(true);
+  routes['https://api.strem.io/api/addonCollectionGet'] = working;
+  expect((await call('check_availability', { imdb_id: 'tt1' })).isError).toBe(false);
+});
+
+test('an expired session is reported, even with a saved addon list', async () => {
+  await connect({ STREMIO_AUTH_KEY: 'k' });
+  await call('check_availability', { imdb_id: 'tt1' });
+  const expired = () => ({ error: { code: 1, message: 'Session does not exist' } });
+  routes['https://api.strem.io/api/datastoreGet'] = expired;
+  routes['https://api.strem.io/api/addonCollectionGet'] = expired;
+  for (let i = 0; i < 2; i += 1) {
+    expect(await call('check_availability', { imdb_id: 'tt1' })).toMatchObject({ isError: true, text: expect.stringContaining('expired') });
+  }
+});
+
+test('the text keeps what the next question needs', async () => {
+  await connect({ STREMIO_AUTH_KEY: 'k' });
+  expect((await call('compare_titles', { titles: ['Dune (2021)'] })).text).toContain('| Dune (2021) [tt1] |');
+  expect((await call('check_season', { imdb_id: 'tt9', season: 2 })).text).toContain('| S2E3 Third |');
+  expect((await call('check_availability', { imdb_id: 'tt9', season: 2, episode: 3 })).text).toContain('Seasons in the catalog: 2');
+  const loose = await call('check_availability', { imdb_id: 'tt1', language: 'VFQ', limit: 5 });
+  expect(loose.text).toMatch(/^MAYBE AVAILABLE/);
 });

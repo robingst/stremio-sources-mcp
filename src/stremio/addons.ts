@@ -1,6 +1,7 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import * as z from 'zod/v4';
 import { fetchJson, HttpError, UserError } from '../http.js';
-import { cleanText, type RawStream } from '../parse/stream.js';
+import { cleanText, parseStream, type RawStream } from '../parse/stream.js';
 
 export type TitleType = 'movie' | 'series';
 
@@ -101,12 +102,21 @@ const MAX_CACHED_ANSWERS = 300;
 const MAX_PARALLEL_PER_ADDON = 3;
 const MAX_FAILURES = 3;
 const FAILURE_PAUSE_MS = 60_000;
+/** An answer that comes later is kept for the next question. */
+const PATIENCE_MS = 6000;
 
 interface AddonState {
   running: number;
-  waiting: Array<() => void>;
+  /** Called with false when the addon gets paused: no need to wait any more */
+  waiting: Array<(hasSlot: boolean) => void>;
   failures: number;
   lastFailure: number;
+}
+
+interface Running {
+  items: Promise<unknown[]>;
+  /** One late or failed request counts once, however many callers wait for it */
+  isCounted: boolean;
 }
 
 /** True when asking again right away would only make things worse. */
@@ -116,18 +126,20 @@ const isOverload = (error: unknown) =>
 
 /**
  * Asks addons politely: a few requests at a time for each one, answers kept
- * for ten minutes, and a pause for an addon that keeps failing.
+ * for ten minutes, and a pause for an addon that is failing or too slow.
  */
 export class AddonClient {
   private readonly cache = new Map<string, { at: number; items: unknown[] }>();
   private readonly states = new Map<string, AddonState>();
+  private readonly running = new Map<string, Running>();
+
+  constructor(private readonly patienceMs = PATIENCE_MS) {}
 
   streams(addon: Addon, type: TitleType, id: string): Promise<AddonResult<RawStream>> {
-    return this.query(addon, resourceUrl(addon, 'stream', type, id), (json) => StreamsSchema.parse(json).streams);
-  }
-
-  forgetStreams(addon: Addon, type: TitleType, id: string): void {
-    this.cache.delete(resourceUrl(addon, 'stream', type, id));
+    return this.query(addon, resourceUrl(addon, 'stream', type, id), (json) => StreamsSchema.parse(json).streams, (items) =>
+      // A "rate limited" message served as a stream must not be served again.
+      !items.some((raw) => parseStream(addon.manifest.name, raw, addon.transportUrl)?.type === 'notice'),
+    );
   }
 
   subtitleLanguages(addon: Addon, type: TitleType, id: string): Promise<AddonResult<string>> {
@@ -136,30 +148,74 @@ export class AddonClient {
     );
   }
 
-  private async query<T>(addon: Addon, url: string, parse: (json: unknown) => T[]): Promise<AddonResult<T>> {
+  private async query<T>(
+    addon: Addon,
+    url: string,
+    parse: (json: unknown) => T[],
+    isWorthKeeping: (items: T[]) => boolean = () => true,
+  ): Promise<AddonResult<T>> {
     const name = addon.manifest.name;
     const cached = this.cache.get(url);
     if (cached && Date.now() - cached.at < CACHE_LIFETIME_MS) return { addon: name, items: cached.items as T[], error: null };
 
     const state = this.stateOf(addon);
-    await this.enter(state);
+    const paused = { addon: name, items: [], error: 'failing or too slow, not asked for a minute' };
+    let running = this.running.get(url);
+    if (!running) {
+      if (this.isPaused(state) || !(await this.enter(state))) return paused;
+      // The same question may have been asked while waiting for a slot.
+      const twin = this.running.get(url);
+      if (twin) this.leave(state);
+      running = twin ?? this.start(state, url, parse, isWorthKeeping);
+    }
+
+    const timer = new AbortController();
+    const tooLate = Symbol('too late');
     try {
-      if (state.failures >= MAX_FAILURES && Date.now() - state.lastFailure < FAILURE_PAUSE_MS) {
-        return { addon: name, items: [], error: 'paused for a minute after repeated failures' };
+      const items = await Promise.race([running.items, sleep(this.patienceMs, tooLate, { signal: timer.signal })]);
+      if (items !== tooLate) {
+        state.failures = 0;
+        return { addon: name, items: items as T[], error: null };
       }
-      const items = parse(await fetchJson(url, { timeoutMs: ADDON_TIMEOUT_MS }));
-      state.failures = 0;
-      this.remember(url, items);
-      return { addon: name, items, error: null };
+      this.countFailure(state, running);
+      return { addon: name, items: [], error: `no answer after ${Math.round(this.patienceMs / 1000)} s, ask again in a moment` };
     } catch (error) {
-      if (isOverload(error)) {
-        state.failures += 1;
-        state.lastFailure = Date.now();
-      }
+      if (isOverload(error)) this.countFailure(state, running);
       return { addon: name, items: [], error: describeFailure(addon, error) };
     } finally {
-      this.leave(state);
+      timer.abort();
     }
+  }
+
+  /** Runs to its end even when nobody waits any more, and keeps its slot until then. */
+  private start<T>(state: AddonState, url: string, parse: (json: unknown) => T[], isWorthKeeping: (items: T[]) => boolean): Running {
+    const items = fetchJson(url, { timeoutMs: ADDON_TIMEOUT_MS })
+      .then((json) => {
+        const parsed = parse(json);
+        if (isWorthKeeping(parsed)) this.remember(url, parsed);
+        return parsed;
+      })
+      .finally(() => {
+        this.running.delete(url);
+        this.leave(state);
+      });
+    // A failure after the deadline has no reader left.
+    items.catch(() => undefined);
+    const running = { items, isCounted: false };
+    this.running.set(url, running);
+    return running;
+  }
+
+  private isPaused(state: AddonState): boolean {
+    return state.failures >= MAX_FAILURES && Date.now() - state.lastFailure < FAILURE_PAUSE_MS;
+  }
+
+  private countFailure(state: AddonState, running: Running): void {
+    if (running.isCounted) return;
+    running.isCounted = true;
+    state.failures += 1;
+    state.lastFailure = Date.now();
+    if (this.isPaused(state)) state.waiting.splice(0).forEach((resume) => resume(false));
   }
 
   private stateOf(addon: Addon): AddonState {
@@ -170,18 +226,19 @@ export class AddonClient {
     return state;
   }
 
-  private async enter(state: AddonState): Promise<void> {
+  /** Returns false when the addon got paused in the meantime. */
+  private async enter(state: AddonState): Promise<boolean> {
     if (state.running < MAX_PARALLEL_PER_ADDON) {
       state.running += 1;
-      return;
+      return true;
     }
     // The slot is handed over by leave(), so the count does not change.
-    await new Promise<void>((resolve) => state.waiting.push(resolve));
+    return new Promise<boolean>((resolve) => state.waiting.push(resolve));
   }
 
   private leave(state: AddonState): void {
     const next = state.waiting.shift();
-    if (next) next();
+    if (next) next(true);
     else state.running -= 1;
   }
 

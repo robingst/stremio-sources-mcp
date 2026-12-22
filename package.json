@@ -1,6 +1,6 @@
 {
   "name": "stremio-sources-mcp",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "mcpName": "io.github.robingst/stremio-sources-mcp",
   "description": "Ask Claude whether movies and episodes are available on your Stremio: sources, languages, quality, whole seasons and your library. Read-only.",
   "type": "module",
@@ -8,17 +8,18 @@
     "stremio-sources-mcp": "dist/index.js"
   },
   "files": [
-    "dist"
+    "dist/index.js",
+    "dist/THIRD_PARTY_LICENSES"
   ],
   "engines": {
     "node": ">=22.12"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "node scripts/build.mjs",
     "prepare": "npm run build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "bundle": "node scripts/build-mcpb.mjs"
+    "bundle": "node scripts/package.mjs"
   },
   "keywords": [
     "mcp",
@@ -37,16 +38,13 @@
   },
   "homepage": "https://github.com/robingst/stremio-sources-mcp#readme",
   "bugs": "https://github.com/robingst/stremio-sources-mcp/issues",
-  "dependencies": {
-    "@modelcontextprotocol/server": "^2.6.0",
-    "zod": "^4.6.7"
-  },
   "devDependencies": {
-    "@anthropic-ai/mcpb": "^2.1.2",
     "@modelcontextprotocol/client": "^2.6.0",
+    "@modelcontextprotocol/server": "^2.6.0",
     "@types/node": "^26.6.12",
     "esbuild": "^0.28.2",
     "typescript": "^7.1.2",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "zod": "^4.6.7"
   }
 }

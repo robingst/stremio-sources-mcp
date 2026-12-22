@@ -1,87 +1,66 @@
-import * as z from 'zod/v4';
 import { UserError } from './http.js';
-import { CERTAINTIES, isDead, judge, recommend, selectMatching } from './matching.js';
+import { isDead, recommend, selectMatching, type Certainty, type Recommendation } from './matching.js';
 import type { OriginalLanguages } from './originalLanguage.js';
 import { withOriginalLanguage } from './originalLanguage.js';
 import { languageName, normalizeLanguage } from './parse/languages.js';
-import { parseStream, QUALITIES, type Quality } from './parse/stream.js';
+import { parseStream, QUALITIES, type Quality, type Service, type Source } from './parse/stream.js';
 import { isEmpty, NOTHING_WANTED, type Wanted } from './preferences.js';
 import type { LibraryStatus } from './stremio/account.js';
 import { onlySubtitles, serves, type Addon, type AddonClient } from './stremio/addons.js';
-import type { Episode, TitleDetails } from './stremio/cinemeta.js';
+import type { Episode, Title, TitleDetails } from './stremio/cinemeta.js';
 
-const LanguageCount = z.object({ code: z.string(), name: z.string(), count: z.number() });
-const TitleOutput = z.object({ id: z.string(), type: z.enum(['movie', 'series']), name: z.string(), year: z.string().nullable() });
-const SourceOutput = z.object({
-  addon: z.string(),
-  release: z.string(),
-  kind: z.enum(['torrent', 'direct', 'youtube']),
-  quality: z.enum(QUALITIES).nullable(),
-  tags: z.array(z.string()),
-  audio: z.array(z.string()).describe('Languages stated by the source'),
-  likelyAudio: z.array(z.string()).describe('Deduced, not stated'),
-  hasUnlistedAudio: z.boolean(),
-  subtitles: z.array(z.string()),
-  multi: z.boolean(),
-  sizeGB: z.number().nullable(),
-  seeders: z.number().nullable(),
-  cached: z.boolean().nullable(),
-});
+interface LanguageCount {
+  code: string;
+  name: string;
+  count: number;
+}
 
-export const AvailabilitySchema = z.object({
-  title: TitleOutput.extend({
-    isCertain: z.boolean().describe('False when other titles could be the one the user meant'),
-    others: z.array(TitleOutput),
-    released: z.string().nullable(),
-    imdbRating: z.string().nullable(),
-    seasons: z.number().nullable(),
-    originalLanguage: z.string().nullable(),
-  }),
-  episode: z
-    .object({ season: z.number(), episode: z.number(), name: z.string().nullable(), released: z.string().nullable() })
-    .nullable(),
-  isAvailable: z.boolean().describe('At least one source or streaming service matches the request'),
-  certainty: z.enum(CERTAINTIES).nullable().describe('How sure the language of the best match is. Null when no language is wanted or found'),
-  isFiltered: z.boolean().describe('A filter was applied. It never applies to services'),
-  totalSources: z.number().describe('Sources found before the filters'),
-  matchingSources: z.number(),
-  audioLanguages: z.array(LanguageCount).describe('Stated languages, before the filters. A source may count for several'),
-  sourcesWithoutLanguage: z.number().describe('Sources that state no language'),
-  qualities: z.array(z.object({ quality: z.string(), count: z.number() })),
-  subtitleLanguages: z.array(LanguageCount),
-  recommendation: z
-    .object({
-      source: SourceOutput,
-      certainty: z.enum(CERTAINTIES).nullable(),
-      isBySubtitles: z.boolean().describe('Chosen for its subtitles: the audio is in another language'),
-      reasons: z.array(z.string()),
-      misses: z.array(z.string()).describe('Wishes this source does not meet. Empty when it meets them all'),
-    })
-    .nullable()
-    .describe('Best source for the request and the saved preferences'),
-  sources: z.array(SourceOutput.extend({ certainty: z.enum(CERTAINTIES).nullable() })),
-  services: z.array(z.object({ addon: z.string(), name: z.string(), offer: z.string(), url: z.string() })),
-  addons: z.array(z.object({ name: z.string(), streams: z.number(), problem: z.string().nullable() })),
-  library: z
-    .object({ inLibrary: z.boolean(), timesWatched: z.number(), lastWatched: z.string().nullable() })
-    .nullable(),
-  openInStremio: z.string(),
-  problems: z.array(z.string()).describe('Why the answer may be incomplete: an addon that failed or could not be asked'),
-  notes: z.array(z.string()),
-});
-
-export type Availability = z.infer<typeof AvailabilitySchema>;
+export interface Availability {
+  title: Title & {
+    /** False when other titles could be the one the user meant */
+    isCertain: boolean;
+    others: Title[];
+    originalLanguage: string | null;
+    /** Null for a movie */
+    seasons: number | null;
+  };
+  episode: Episode | null;
+  /** At least one source or streaming service matches the request */
+  isAvailable: boolean;
+  /** How sure the language of the best match is. Null when no language is wanted or found */
+  certainty: Certainty | null;
+  /** A filter was applied. It never applies to services */
+  isFiltered: boolean;
+  /** Before the filters */
+  totalSources: number;
+  matchingSources: number;
+  /** Stated languages, before the filters. A source may count for several */
+  audioLanguages: LanguageCount[];
+  sourcesWithoutLanguage: number;
+  qualities: Array<{ quality: string; count: number }>;
+  subtitleLanguages: LanguageCount[];
+  /** Best source for the request and the saved preferences */
+  recommendation: Recommendation | null;
+  /** The next best matching sources, without the recommended one */
+  otherSources: Array<{ source: Source; certainty: Certainty | null }>;
+  services: Service[];
+  addons: Array<{ name: string; streams: number }>;
+  library: LibraryStatus | null;
+  openInStremio: string;
+  /** Why the answer may be incomplete: an addon that failed or could not be asked */
+  problems: string[];
+  notes: string[];
+}
 
 export interface Request {
   details: TitleDetails;
   isCertain?: boolean;
-  others?: Availability['title']['others'];
+  others?: Title[];
   season?: number | undefined;
   episode?: number | undefined;
   addons: readonly Addon[];
   /** Installed addons whose manifest could not be read */
   unreadableAddons?: number;
-  library?: LibraryStatus | null;
   /** Hides the sources that do not match */
   filter?: Wanted;
   /** Orders the sources and picks the recommendation, without hiding anything */
@@ -163,8 +142,6 @@ async function askAddons(request: Request, client: AddonClient, videoId: string)
         const { items, error } = await client.streams(addon, type, videoId);
         const parsed = items.flatMap((raw) => parseStream(addon.manifest.name, raw, addon.transportUrl) ?? []);
         const notice = parsed.find((p) => p.type === 'notice')?.text ?? null;
-        // A "rate limited" message must not be served again from the cache.
-        if (notice) client.forgetStreams(addon, type, videoId);
         return {
           name: addon.manifest.name,
           sources: parsed.flatMap((p) => (p.type === 'source' ? p.source : [])),
@@ -183,7 +160,9 @@ export async function checkAvailability(request: Request, { client, originals }:
   const episode = chooseEpisode(details, request.season, request.episode);
   const videoId = episode ? `${details.id}:${episode.season}:${episode.episode}` : details.id;
 
-  const [{ answers, subtitles }] = await Promise.all([askAddons(request, client, videoId), originals.load([details.id])]);
+  const loadingLanguage = originals.load([details.id]);
+  const { answers, subtitles } = await askAddons(request, client, videoId);
+  await originals.settle(loadingLanguage);
   const original = originals.of(details);
   const sources = answers.flatMap((a) => a.sources).map((source) => withOriginalLanguage(source, original));
   const services = answers.flatMap((a) => a.services);
@@ -193,12 +172,12 @@ export async function checkAvailability(request: Request, { client, originals }:
   const isFiltered = !isEmpty(filter);
   const matching = selectMatching(sources, filter, addonSubtitles);
   // What the request asks for comes before the preferences.
-  const candidates = matching.length > 0 ? sources.filter((s) => judge(s, filter, addonSubtitles).misses.length === 0) : sources;
+  const candidates = matching.length > 0 ? matching.map(({ source }) => source) : sources;
   const best = recommend(candidates, mergeWanted(filter, preferences), addonSubtitles);
   const qualityCounts = new Map(countBy(sources.map((s) => s.quality ?? 'unknown')));
 
   const notes = episodeNotes(request, episode);
-  if (matching.length > 0 && matching.every(isDead)) notes.push('All the matching sources are torrents without seeders: they may not play.');
+  if (matching.length > 0 && matching.every(({ source }) => isDead(source))) notes.push('All the matching sources are torrents without seeders: they may not play.');
   const failedSubtitles = subtitles.filter((r) => r.error).map((r) => `${r.addon} (${r.error})`);
   const problems = [
     ...(answers.length === 0 ? ['no installed addon provides streams for this title'] : []),
@@ -216,10 +195,8 @@ export async function checkAvailability(request: Request, { client, originals }:
       year: details.year,
       isCertain: request.isCertain ?? true,
       others: request.others ?? [],
-      released: details.released,
-      imdbRating: details.imdbRating,
-      seasons: details.type === 'series' ? new Set(details.episodes.map((e) => e.season).filter((s) => s > 0)).size : null,
       originalLanguage: original,
+      seasons: details.type === 'series' ? new Set(details.episodes.map((e) => e.season).filter((s) => s > 0)).size : null,
     },
     episode,
     isAvailable: matching.length > 0 || services.length > 0,
@@ -234,11 +211,11 @@ export async function checkAvailability(request: Request, { client, originals }:
       return count ? [{ quality, count }] : [];
     }),
     subtitleLanguages: countLanguages(subtitleCodes),
-    recommendation: best && { source: best.source, certainty: best.certainty, isBySubtitles: best.isBySubtitles, reasons: best.reasons, misses: best.misses },
-    sources: matching.slice(0, request.limit),
+    recommendation: best,
+    otherSources: matching.filter(({ source }) => source !== best?.source).slice(0, request.limit),
     services: services.slice(0, MAX_SERVICES),
-    addons: answers.map((a) => ({ name: a.name, streams: a.sources.length + a.services.length, problem: a.problem })),
-    library: request.library ?? null,
+    addons: answers.map((a) => ({ name: a.name, streams: a.sources.length + a.services.length })),
+    library: null,
     openInStremio: `stremio:///detail/${details.type}/${details.id}/${videoId}`,
     problems,
     notes,

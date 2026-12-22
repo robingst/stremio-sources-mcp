@@ -23,8 +23,8 @@ export interface Judgement {
   reasons: string[];
 }
 
-export interface Recommendation<S extends Source = Source> extends Judgement {
-  source: S;
+export interface Recommendation extends Judgement {
+  source: Source;
 }
 
 const QUALITY_RANK: Record<Quality, number> = { cam: 0, '480p': 2, '576p': 3, '720p': 4, '1080p': 5, '1440p': 6, '2160p': 7 };
@@ -135,12 +135,12 @@ export function compareSources(a: Source, b: Source): number {
 const certaintyOrder = (certainty: Certainty | null) => (certainty ? CERTAINTIES.indexOf(certainty) : 0);
 
 /** Keeps the sources that meet the request, the certain ones first. */
-export function selectMatching(sources: readonly Source[], wanted: Wanted, addonSubtitles: readonly string[] = []): Array<Source & { certainty: Certainty | null }> {
+export function selectMatching(sources: readonly Source[], wanted: Wanted, addonSubtitles: readonly string[] = []): Array<{ source: Source; certainty: Certainty | null }> {
   return sources
     .map((source) => ({ source, verdict: judge(source, wanted, addonSubtitles) }))
     .filter(({ verdict }) => verdict.misses.length === 0)
     .sort((a, b) => certaintyOrder(a.verdict.certainty) - certaintyOrder(b.verdict.certainty) || compareSources(a.source, b.source))
-    .map(({ source, verdict }) => ({ ...source, certainty: verdict.certainty }));
+    .map(({ source, verdict }) => ({ source, certainty: verdict.certainty }));
 }
 
 /** The best source for the user, even when it does not meet every wish: `misses` then says why. */

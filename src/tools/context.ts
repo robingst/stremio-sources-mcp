@@ -9,10 +9,14 @@ export interface Context {
   account: Account;
   client: AddonClient;
   originals: OriginalLanguages;
+  /** The addon list, kept for a minute */
+  addonList: { key: string | null; at: number; list: Promise<AddonList> } | null;
 }
 
+const ADDON_LIST_LIFETIME_MS = 60_000;
+
 export function createContext(env: NodeJS.ProcessEnv): Context {
-  return { env, account: new Account(env), client: new AddonClient(), originals: new OriginalLanguages() };
+  return { env, account: new Account(env), client: new AddonClient(), originals: new OriginalLanguages(env), addonList: null };
 }
 
 export const text = (value: string) => ({ content: [{ type: 'text' as const, text: value }] });
@@ -35,9 +39,7 @@ export function guarded<Args extends unknown[], Result extends object>(handler: 
   };
 }
 
-export async function loadAddons({ account, env }: Context): Promise<AddonList & { authKey: string | null }> {
-  const authKey = await account.authKey();
-  if (!authKey && !env.STREMIO_ADDONS) throw new UserError(NOT_CONNECTED);
+async function fetchAddonList({ account, env }: Context, authKey: string | null): Promise<AddonList> {
   const [fromAccount, fromUrls] = await Promise.all([
     authKey ? account.addons(authKey) : { addons: [], unreadable: 0 },
     env.STREMIO_ADDONS ? loadAddonsFromUrls(env.STREMIO_ADDONS) : [],
@@ -46,8 +48,22 @@ export async function loadAddons({ account, env }: Context): Promise<AddonList &
   return {
     addons: [...fromAccount.addons, ...fromUrls.filter((addon) => !known.has(addon.transportUrl))],
     unreadable: fromAccount.unreadable,
-    authKey,
   };
+}
+
+export async function loadAddons(context: Context, options: { isFresh?: boolean } = {}): Promise<AddonList & { authKey: string | null }> {
+  const authKey = await context.account.authKey();
+  if (!authKey && !context.env.STREMIO_ADDONS) throw new UserError(NOT_CONNECTED);
+  const saved = context.addonList;
+  const isUsable = saved && !options.isFresh && saved.key === authKey && Date.now() - saved.at < ADDON_LIST_LIFETIME_MS;
+  const entry = isUsable ? saved : { key: authKey, at: Date.now(), list: fetchAddonList(context, authKey) };
+  context.addonList = entry;
+  try {
+    return { ...(await entry.list), authKey };
+  } catch (error) {
+    if (context.addonList === entry) context.addonList = null;
+    throw error;
+  }
 }
 
 export interface ResolvedTitle {

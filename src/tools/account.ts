@@ -49,7 +49,7 @@ export function registerAccountTools(server: McpServer, context: Context): void 
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
     guarded(async () => {
-      const { addons, unreadable } = await loadAddons(context);
+      const { addons, unreadable } = await loadAddons(context, { isFresh: true });
       const lines = addons.map((addon) => {
         const { name, version, resources } = addon.manifest;
         const provided = resources.map(resourceName).join(', ') || 'nothing declared';

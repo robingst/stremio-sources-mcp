@@ -29,6 +29,7 @@ jobs:
           name: release
           path: |
             build/stremio-sources-mcp.mcpb
+            build/stremio-sources-mcp.tgz
             build/server.json
           if-no-files-found: error
 
@@ -62,7 +63,7 @@ jobs:
       - name: Create the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" stremio-sources-mcp.mcpb --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" stremio-sources-mcp.mcpb stremio-sources-mcp.tgz --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
       - name: Publish to the MCP Registry
         run: |
           ./mcp-publisher login github-oidc
