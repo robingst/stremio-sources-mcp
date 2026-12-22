@@ -1,0 +1,48 @@
+{
+  "name": "stremio-sources-mcp",
+  "version": "0.1.0",
+  "description": "Ask Claude whether a movie or episode is available on your Stremio, and get its sources, languages, quality and subtitles.",
+  "type": "module",
+  "bin": {
+    "stremio-sources-mcp": "dist/index.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "prepare": "npm run build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "stremio",
+    "claude",
+    "claude-code",
+    "movies",
+    "series"
+  ],
+  "author": "robingst",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/robingst/stremio-sources-mcp.git"
+  },
+  "homepage": "https://github.com/robingst/stremio-sources-mcp#readme",
+  "bugs": "https://github.com/robingst/stremio-sources-mcp/issues",
+  "dependencies": {
+    "@modelcontextprotocol/server": "^2.6.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "^2.6.0",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}
