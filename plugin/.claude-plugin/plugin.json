@@ -1,0 +1,20 @@
+{
+  "name": "stremio-sources",
+  "displayName": "Stremio Sources",
+  "version": "0.3.1",
+  "description": "Ask Claude whether a movie, an episode or a whole season is available on your Stremio, in which languages and quality. Read-only.",
+  "author": {
+    "name": "robingst",
+    "url": "https://github.com/robingst"
+  },
+  "homepage": "https://github.com/robingst/stremio-sources-mcp",
+  "repository": "https://github.com/robingst/stremio-sources-mcp",
+  "license": "MIT",
+  "keywords": [
+    "stremio",
+    "movies",
+    "series",
+    "languages",
+    "subtitles"
+  ]
+}

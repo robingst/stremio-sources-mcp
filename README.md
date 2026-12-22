@@ -1,5 +1,7 @@
 # stremio-sources-mcp
 
+[![Glama score](https://glama.ai/mcp/servers/robingst/stremio-sources-mcp/badges/score.svg)](https://glama.ai/mcp/servers/robingst/stremio-sources-mcp)
+
 Ask Claude what is available on **your** Stremio, and get the answer that matters: which sources, in which languages, in which quality.
 
 ![Demo: Claude compares five classic movies and tells which ones have French audio or subtitles](docs/demo.svg)
@@ -23,8 +25,19 @@ Download [stremio-sources-mcp.mcpb](https://github.com/robingst/stremio-sources-
 
 **Claude Code** (Node.js 22.12 or later)
 
+As a plugin:
+
 ```bash
-claude mcp add --scope user stremio -- npx -y https://github.com/robingst/stremio-sources-mcp/releases/download/v0.3.0/stremio-sources-mcp.tgz
+claude plugin marketplace add robingst/stremio-sources-mcp
+claude plugin install stremio-sources@stremio-sources
+```
+
+To update it later, run `claude plugin marketplace update stremio-sources`, then `claude plugin update stremio-sources@stremio-sources`.
+
+Or as a plain MCP server:
+
+```bash
+claude mcp add --scope user stremio -- npx -y https://github.com/robingst/stremio-sources-mcp/releases/download/v0.3.1/stremio-sources-mcp.tgz
 ```
 
 **Other clients** (Node.js 22.12 or later)
@@ -34,13 +47,17 @@ claude mcp add --scope user stremio -- npx -y https://github.com/robingst/stremi
   "mcpServers": {
     "stremio": {
       "command": "npx",
-      "args": ["-y", "https://github.com/robingst/stremio-sources-mcp/releases/download/v0.3.0/stremio-sources-mcp.tgz"]
+      "args": ["-y", "https://github.com/robingst/stremio-sources-mcp/releases/download/v0.3.1/stremio-sources-mcp.tgz"]
     }
   }
 }
 ```
 
 It is a single file of about 0.5 MB, with no dependencies to install. To update, put the new version number in the address. To always follow the latest code instead, use `github:robingst/stremio-sources-mcp`: the first start takes longer because it builds the server on your computer.
+
+## Try it on Glama
+
+The [Glama listing](https://glama.ai/mcp/servers/robingst/stremio-sources-mcp) lets you browse the tools and check their quality score before you install anything.
 
 ## Connect your account
 
@@ -49,7 +66,7 @@ Ask Claude to "connect my Stremio". It gives you a `link.stremio.com` address: o
 You can also do it from a terminal:
 
 ```bash
-npx -y https://github.com/robingst/stremio-sources-mcp/releases/download/v0.3.0/stremio-sources-mcp.tgz login
+npx -y https://github.com/robingst/stremio-sources-mcp/releases/download/v0.3.1/stremio-sources-mcp.tgz login
 ```
 
 **Without an account**, list the addons to query yourself:
@@ -128,7 +145,7 @@ npm run build
 npm run bundle   # npm package and Claude Desktop bundle, in build/
 ```
 
-To release: change `version` in `package.json` and in the addresses of this README (a test checks them), then push a matching `v*` tag. The workflow builds the packages, creates the GitHub release and publishes to the [MCP Registry](https://registry.modelcontextprotocol.io).
+To release: change `version` in `package.json`, in `plugin/` and in the addresses of this README (a test checks them), then push a matching `v*` tag. The workflow builds the packages, creates the GitHub release and publishes to the [MCP Registry](https://registry.modelcontextprotocol.io).
 
 ## Disclaimer
 

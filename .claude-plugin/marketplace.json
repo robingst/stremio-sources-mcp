@@ -1,0 +1,14 @@
+{
+  "name": "stremio-sources",
+  "owner": {
+    "name": "robingst"
+  },
+  "description": "Stremio Sources for Claude",
+  "plugins": [
+    {
+      "name": "stremio-sources",
+      "source": "./plugin",
+      "description": "Ask Claude whether a movie, an episode or a whole season is available on your Stremio, in which languages and quality. Read-only."
+    }
+  ]
+}
