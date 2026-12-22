@@ -20,6 +20,7 @@ describe('parseStream', () => {
     expect(result).toEqual({
       addon: 'Addon', release: 'Movie.2021.MULTI.VFF.2160p.WEB-DL', kind: 'torrent', quality: '2160p',
       tags: ['Dolby Vision', 'HDR', 'WEB-DL', 'HEVC'], audio: ['fr-FR', 'en'], subtitles: [], multi: true,
+      likelyAudio: [], hasUnlistedAudio: false,
       sizeGB: 20.5, seeders: 89, cached: null,
     });
   });
@@ -45,6 +46,10 @@ describe('parseStream', () => {
     'debrid state of "%s" is %s',
     (name, cached) => expect(source({ name, url: 'https://x.test/a' }).cached).toBe(cached),
   );
+
+  test.each([['📦 10,5 Go · 📶 13 Mb/s', 10.5], ['📶 13 Mb/s', null], ['💾 700 MB', 0.68]])('size in "%s"', (line, size) => {
+    expect(source({ infoHash: 'x', title: `Movie 2021 1080p\n${line}` }).sizeGB).toBe(size);
+  });
 
   test('prefers the exact size given by the addon', () => {
     expect(source({ url: 'https://x.test/a', title: 'M 2021 720p 9 GB', behaviorHints: { videoSize: 2 * 1024 ** 3 } }).sizeGB).toBe(2);

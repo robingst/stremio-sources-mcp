@@ -33,13 +33,24 @@ describe('parseLanguages', () => {
 
   test('a French flag on a VOSTFR release means subtitles, not audio', () => {
     const result = parseLanguages(['Movie.2021.VOSTFR.1080p'], '🇫🇷');
-    expect(result).toEqual({ audio: [], subtitles: ['fr'], multi: false });
+    expect(result).toEqual({ audio: [], subtitles: ['fr'], multi: false, guessed: [], hasMore: false });
   });
 
   test('a subtitle line does not count as audio', () => {
     const result = parseLanguages(['Movie 2021 1080p'], 'Audio: 🇬🇧\nSubtitles: 🇫🇷 🇩🇪\n🇮🇹');
     expect(result).toMatchObject({ audio: ['en', 'it'], subtitles: ['fr', 'de'] });
     expect(parseLanguages([], 'Subs: French, German')).toMatchObject({ audio: [], subtitles: ['fr', 'de'] });
+  });
+
+  test('separates what the addon guesses from what it states', () => {
+    expect(parseLanguages([], '🔊 DD+ 5.1 · ~🇬🇧 ~EN')).toMatchObject({ audio: [], guessed: ['en'], hasMore: false });
+    expect(parseLanguages([], '🔊 Atmos · 🇫🇷 🇬🇧 🇩🇪 +7 FR/EN/DE +7')).toMatchObject({ audio: ['fr', 'en', 'de'], hasMore: true });
+  });
+
+  test('reads a list of three-letter codes', () => {
+    expect(parseLanguages(['Dune.2021.Eng.Fre.Ger.Ita.Por.Spa.Cze.Pol.1080p'], '').audio.sort()).toEqual(
+      ['cs', 'de', 'en', 'es', 'fr', 'it', 'pl', 'pt'],
+    );
   });
 
   test('a precise variant replaces the generic language', () => {

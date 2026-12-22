@@ -1,0 +1,33 @@
+{
+  "manifest_version": "0.3",
+  "name": "stremio-sources-mcp",
+  "display_name": "Stremio Sources",
+  "version": "0.0.0",
+  "description": "Ask Claude whether movies and episodes are available on your Stremio, in which languages and quality.",
+  "long_description": "Asks the addons installed on your Stremio account and tells you what is available: sources, audio languages, quality, size and subtitles. Checks one title, a whole season or a list, and suggests what to watch from your library.\n\nRead-only: it never plays, downloads or changes anything on your account. After installing, ask Claude to \"connect my Stremio\" and open the link it gives you.\n\nIndependent project, not affiliated with Stremio.",
+  "author": { "name": "robingst", "url": "https://github.com/robingst" },
+  "repository": { "type": "git", "url": "https://github.com/robingst/stremio-sources-mcp.git" },
+  "homepage": "https://github.com/robingst/stremio-sources-mcp",
+  "support": "https://github.com/robingst/stremio-sources-mcp/issues",
+  "icon": "icon.png",
+  "server": {
+    "type": "node",
+    "entry_point": "server/index.js",
+    "mcp_config": { "command": "node", "args": ["${__dirname}/server/index.js"] }
+  },
+  "tools": [
+    { "name": "check_availability", "description": "Sources, languages and quality for a movie or an episode" },
+    { "name": "check_season", "description": "Every episode of a season at once" },
+    { "name": "compare_titles", "description": "Up to 15 titles at once" },
+    { "name": "what_to_watch", "description": "Suggestions from your own library" },
+    { "name": "set_preferences", "description": "Remember your languages, quality and size limit" },
+    { "name": "search_titles", "description": "Find a title and its IMDb id" },
+    { "name": "list_addons", "description": "Addons installed on your account" },
+    { "name": "stremio_connect", "description": "Sign in with a link, without a password" },
+    { "name": "stremio_disconnect", "description": "Sign out and delete the saved key" }
+  ],
+  "keywords": ["stremio", "movies", "series", "streaming", "languages"],
+  "license": "MIT",
+  "privacy_policies": ["https://www.stremio.com/privacy", "https://foundation.wikimedia.org/wiki/Policy:Privacy_policy"],
+  "compatibility": { "platforms": ["darwin", "win32", "linux"], "runtimes": { "node": ">=20.0.0" } }
+}

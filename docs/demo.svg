@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 470" role="img" aria-labelledby="t d">
+<title id="t">stremio-sources-mcp demo</title>
+<desc id="d">A user asks which of five classic movies can be watched in French. Claude calls compare_titles and answers with a table of sources, sizes and languages.</desc>
+<style>
+text{font:14px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre}
+.fg{fill:#f3ead8}.dim{fill:#9db5b3}.hd{fill:#9db5b3;font-size:12px;letter-spacing:.08em}.ok{fill:#7fd1a0}.ac{fill:#f2b84b}.ln{stroke:#2c555a;fill:none}
+@keyframes k1{0%,2.86%{clip-path:inset(0 100% 0 0)}18.57%,96%{clip-path:inset(0 0 0 0);opacity:1}98%,100%{opacity:0}}
+.s1{animation:k1 14s steps(60,end) infinite}
+@keyframes k2{0%,22.14%{opacity:0;transform:translateY(6px)}24.54%,96%{opacity:1;transform:none}98%,100%{opacity:0}}
+.s2{animation:k2 14s cubic-bezier(.16,1,.3,1) infinite}
+@keyframes k3{0%,31.43%{opacity:0;transform:translateY(6px)}33.83%,96%{opacity:1;transform:none}98%,100%{opacity:0}}
+.s3{animation:k3 14s cubic-bezier(.16,1,.3,1) infinite}
+@keyframes k4{0%,34.29%{opacity:0;transform:translateY(6px)}36.69%,96%{opacity:1;transform:none}98%,100%{opacity:0}}
+.s4{animation:k4 14s cubic-bezier(.16,1,.3,1) infinite}
+@keyframes k5{0%,36.79%{opacity:0;transform:translateY(6px)}39.19%,96%{opacity:1;transform:none}98%,100%{opacity:0}}
+.s5{animation:k5 14s cubic-bezier(.16,1,.3,1) infinite}
+@keyframes k6{0%,39.29%{opacity:0;transform:translateY(6px)}41.69%,96%{opacity:1;transform:none}98%,100%{opacity:0}}
+.s6{animation:k6 14s cubic-bezier(.16,1,.3,1) infinite}
+@keyframes k7{0%,41.79%{opacity:0;transform:translateY(6px)}44.19%,96%{opacity:1;transform:none}98%,100%{opacity:0}}
+.s7{animation:k7 14s cubic-bezier(.16,1,.3,1) infinite}
+@keyframes k8{0%,44.29%{opacity:0;transform:translateY(6px)}46.69%,96%{opacity:1;transform:none}98%,100%{opacity:0}}
+.s8{animation:k8 14s cubic-bezier(.16,1,.3,1) infinite}
+@keyframes k9{0%,52.86%{opacity:0;transform:translateY(6px)}55.26%,96%{opacity:1;transform:none}98%,100%{opacity:0}}
+.s9{animation:k9 14s cubic-bezier(.16,1,.3,1) infinite}
+@keyframes k10{0%,56.43%{opacity:0;transform:translateY(6px)}58.83%,96%{opacity:1;transform:none}98%,100%{opacity:0}}
+.s10{animation:k10 14s cubic-bezier(.16,1,.3,1) infinite}
+@media (prefers-reduced-motion:reduce){g{animation:none!important}}
+</style>
+<rect width="880" height="470" rx="14" fill="#0f2a2e"/>
+<path d="M0 48V14A14 14 0 0 1 14 0H866A14 14 0 0 1 880 14V48Z" fill="#163c41"/>
+<text x="40" y="30" class="dim">claude</text>
+<g class="s1"><text x="40" y="92" class="ac">›</text><text x="62" y="92" class="fg">Which of these classics can I watch in French, or with French subtitles?</text></g>
+<g class="s2"><text x="40" y="130" class="ok">●</text><text x="62" y="130" class="dim">stremio · compare_titles</text><text x="282" y="130" class="dim">5 titles, 15 GB at most</text></g>
+<g class="s3"><text x="62" y="176" class="hd">TITLE</text><text x="350" y="176" class="hd"></text><text x="450" y="176" class="hd">BEST SOURCE</text><text x="625" y="176" class="hd">LANGUAGE</text><path d="M62 188H838" class="ln"/></g>
+<g class="s4"><text x="62" y="218" class="fg">Night of the Living Dead (1968)</text><text x="350" y="218" class="ok">yes</text><text x="450" y="218" class="fg">2160p · 5.8 GB</text><text x="625" y="218" class="dim">French + English</text></g>
+<g class="s5"><text x="62" y="250" class="fg">Charade (1963)</text><text x="350" y="250" class="ok">yes</text><text x="450" y="250" class="fg">1080p · 4.5 GB</text><text x="625" y="250" class="dim">French + English</text></g>
+<g class="s6"><text x="62" y="282" class="fg">Metropolis (1927)</text><text x="350" y="282" class="ok">yes</text><text x="450" y="282" class="fg">1080p · 9 GB</text><text x="625" y="282" class="dim">German, French subtitles</text></g>
+<g class="s7"><text x="62" y="314" class="fg">His Girl Friday (1940)</text><text x="350" y="314" class="ok">yes</text><text x="450" y="314" class="fg">2160p · 4.4 GB</text><text x="625" y="314" class="dim">French subtitles</text></g>
+<g class="s8"><text x="62" y="346" class="fg">Nosferatu (1922)</text><text x="350" y="346" class="ac">too big</text><text x="450" y="346" class="fg">1080p · 25.8 GB</text><text x="625" y="346" class="dim">German, French subtitles</text></g>
+<g class="s9"><text x="40" y="402" class="ac">●</text><text x="62" y="402" class="fg">Four of the five fit. Night of the Living Dead and Charade have French audio;</text></g>
+<g class="s10"><text x="62" y="428" class="fg">Metropolis and His Girl Friday have French subtitles. Nosferatu is over 15 GB.</text></g>
+</svg>

@@ -60,6 +60,14 @@ const ADDON_TIMEOUT_MS = 20_000;
 
 export type AddonResult<T> = { addon: string; items: T[]; error: string | null };
 
+type Resource = Addon['manifest']['resources'][number];
+export const resourceName = (resource: Resource): string => (typeof resource === 'string' ? resource : resource.name);
+
+export function onlySubtitles(addon: Addon): Addon {
+  const resources = addon.manifest.resources.filter((resource) => resourceName(resource) === 'subtitles');
+  return { ...addon, manifest: { ...addon.manifest, resources } };
+}
+
 export function isSupported(addon: Addon): boolean {
   return MANIFEST_PATH.test(addon.transportUrl);
 }
@@ -68,7 +76,7 @@ export function isSupported(addon: Addon): boolean {
 export function serves(addon: Addon, resource: string, type: TitleType, id: string): boolean {
   if (!isSupported(addon)) return false;
   const { manifest } = addon;
-  const declared = manifest.resources.find((r) => (typeof r === 'string' ? r : r.name) === resource);
+  const declared = manifest.resources.find((r) => resourceName(r) === resource);
   if (!declared) return false;
   const own = typeof declared === 'string' ? null : declared;
   const types = own?.types ?? manifest.types ?? [];
@@ -88,23 +96,100 @@ function describeFailure(addon: Addon, error: unknown): string {
   return 'unreadable response';
 }
 
-async function query<T>(addon: Addon, url: string, parse: (json: unknown) => T[]): Promise<AddonResult<T>> {
-  const name = addon.manifest.name;
-  try {
-    return { addon: name, items: parse(await fetchJson(url, { timeoutMs: ADDON_TIMEOUT_MS })), error: null };
-  } catch (error) {
-    return { addon: name, items: [], error: describeFailure(addon, error) };
+const CACHE_LIFETIME_MS = 10 * 60_000;
+const MAX_CACHED_ANSWERS = 300;
+const MAX_PARALLEL_PER_ADDON = 3;
+const MAX_FAILURES = 3;
+const FAILURE_PAUSE_MS = 60_000;
+
+interface AddonState {
+  running: number;
+  waiting: Array<() => void>;
+  failures: number;
+  lastFailure: number;
+}
+
+/** True when asking again right away would only make things worse. */
+const isOverload = (error: unknown) =>
+  error instanceof HttpError &&
+  (error.reason === 'timeout' || error.reason === 'unreachable' || error.status === 429 || (error.status ?? 0) >= 500);
+
+/**
+ * Asks addons politely: a few requests at a time for each one, answers kept
+ * for ten minutes, and a pause for an addon that keeps failing.
+ */
+export class AddonClient {
+  private readonly cache = new Map<string, { at: number; items: unknown[] }>();
+  private readonly states = new Map<string, AddonState>();
+
+  streams(addon: Addon, type: TitleType, id: string): Promise<AddonResult<RawStream>> {
+    return this.query(addon, resourceUrl(addon, 'stream', type, id), (json) => StreamsSchema.parse(json).streams);
   }
-}
 
-export function fetchStreams(addon: Addon, type: TitleType, id: string): Promise<AddonResult<RawStream>> {
-  return query(addon, resourceUrl(addon, 'stream', type, id), (json) => StreamsSchema.parse(json).streams);
-}
+  forgetStreams(addon: Addon, type: TitleType, id: string): void {
+    this.cache.delete(resourceUrl(addon, 'stream', type, id));
+  }
 
-export function fetchSubtitleLanguages(addon: Addon, type: TitleType, id: string): Promise<AddonResult<string>> {
-  return query(addon, resourceUrl(addon, 'subtitles', type, id), (json) =>
-    SubtitlesSchema.parse(json).subtitles.flatMap((subtitle) => subtitle.lang ?? []),
-  );
+  subtitleLanguages(addon: Addon, type: TitleType, id: string): Promise<AddonResult<string>> {
+    return this.query(addon, resourceUrl(addon, 'subtitles', type, id), (json) =>
+      SubtitlesSchema.parse(json).subtitles.flatMap((subtitle) => subtitle.lang ?? []),
+    );
+  }
+
+  private async query<T>(addon: Addon, url: string, parse: (json: unknown) => T[]): Promise<AddonResult<T>> {
+    const name = addon.manifest.name;
+    const cached = this.cache.get(url);
+    if (cached && Date.now() - cached.at < CACHE_LIFETIME_MS) return { addon: name, items: cached.items as T[], error: null };
+
+    const state = this.stateOf(addon);
+    await this.enter(state);
+    try {
+      if (state.failures >= MAX_FAILURES && Date.now() - state.lastFailure < FAILURE_PAUSE_MS) {
+        return { addon: name, items: [], error: 'paused for a minute after repeated failures' };
+      }
+      const items = parse(await fetchJson(url, { timeoutMs: ADDON_TIMEOUT_MS }));
+      state.failures = 0;
+      this.remember(url, items);
+      return { addon: name, items, error: null };
+    } catch (error) {
+      if (isOverload(error)) {
+        state.failures += 1;
+        state.lastFailure = Date.now();
+      }
+      return { addon: name, items: [], error: describeFailure(addon, error) };
+    } finally {
+      this.leave(state);
+    }
+  }
+
+  private stateOf(addon: Addon): AddonState {
+    const known = this.states.get(addon.transportUrl);
+    if (known) return known;
+    const state: AddonState = { running: 0, waiting: [], failures: 0, lastFailure: 0 };
+    this.states.set(addon.transportUrl, state);
+    return state;
+  }
+
+  private async enter(state: AddonState): Promise<void> {
+    if (state.running < MAX_PARALLEL_PER_ADDON) {
+      state.running += 1;
+      return;
+    }
+    // The slot is handed over by leave(), so the count does not change.
+    await new Promise<void>((resolve) => state.waiting.push(resolve));
+  }
+
+  private leave(state: AddonState): void {
+    const next = state.waiting.shift();
+    if (next) next();
+    else state.running -= 1;
+  }
+
+  private remember(url: string, items: unknown[]): void {
+    const oldest = this.cache.keys().next().value;
+    if (this.cache.size >= MAX_CACHED_ANSWERS && oldest !== undefined) this.cache.delete(oldest);
+    this.cache.set(url, { at: Date.now(), items });
+  }
 }
 
 /** Loads the addons listed in STREMIO_ADDONS. */

@@ -30,6 +30,10 @@ export interface Source {
   audio: string[];
   subtitles: string[];
   multi: boolean;
+  /** Not stated by the release: guessed by the addon, or the original language of the title */
+  likelyAudio: string[];
+  /** The source has other languages, without saying which */
+  hasUnlistedAudio: boolean;
   sizeGB: number | null;
   seeders: number | null;
   /** true: ready on the debrid service, false: must be downloaded there first */
@@ -92,7 +96,8 @@ function findQuality(tagText: string): Quality | null {
 function findSizeGB(raw: RawStream, text: string): number | null {
   const bytes = raw.behaviorHints?.videoSize;
   if (typeof bytes === 'number' && bytes > 0) return Math.round((bytes / 1024 ** 3) * 100) / 100;
-  const match = /(\d+(?:[.,]\d+)?)\s*(TB|GB|MB|GiB|MiB)\b/i.exec(text);
+  // "Go" and "Mo" are the French units. "Mb/s" is a bitrate.
+  const match = /(\d+(?:[.,]\d+)?)\s*(T[Bbo]|G[Bbo]|M[Bbo]|[GM]iB|[gm]b)\b(?!\/s)/.exec(text);
   if (!match?.[1] || !match[2]) return null;
   const value = Number(match[1].replace(',', '.'));
   const unit = match[2][0]?.toUpperCase();
@@ -188,7 +193,7 @@ export function parseStream(addon: string, raw: RawStream, transportUrl: string)
   const sizeGB = findSizeGB(raw, text);
   if (isNotice(raw, text, body, sizeGB)) return { type: 'notice', text: cleanText(text) };
 
-  const { audio, subtitles, multi } = parseLanguages(releaseNames, `${name}\n${details}`);
+  const { audio, subtitles, multi, guessed, hasMore } = parseLanguages(releaseNames, `${name}\n${details}`);
   return {
     type: 'source',
     source: {
@@ -200,6 +205,8 @@ export function parseStream(addon: string, raw: RawStream, transportUrl: string)
       audio,
       subtitles,
       multi,
+      likelyAudio: guessed,
+      hasUnlistedAudio: hasMore || (multi && audio.length === 0),
       sizeGB,
       seeders: findSeeders(text),
       cached: findCached(text),

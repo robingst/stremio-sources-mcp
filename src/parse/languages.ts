@@ -16,16 +16,16 @@ const FLAG_LANGUAGES: Record<string, string> = {
 const WORD_LANGUAGES: ReadonlyArray<readonly [code: string, words: string]> = [
   ['fr-CA', 'vfq|quebecois|québécois|canadian french'],
   ['fr-FR', 'vff|truefrench'],
-  ['fr', 'french|français|francais|vfi?|vof'],
+  ['fr', 'french|français|francais|fre|fra|vfi?|vof'],
   ['en', 'english|eng|ingles|inglés|anglais'],
   ['es-419', 'latino|latin spanish|spanish latin'],
   ['es', 'spanish|castellano|español|espanol|spa|esp'],
   ['pt-BR', 'dublado|brazilian|pt-br|ptbr'],
-  ['pt', 'portuguese|português|portugues'],
+  ['pt', 'portuguese|português|portugues|por'],
   ['it', 'italian|italiano|ita'],
   ['de', 'german|deutsch|ger'],
-  ['nl', 'dutch|flemish'],
-  ['pl', 'polish|lektor|dubbing pl'],
+  ['nl', 'dutch|flemish|dut'],
+  ['pl', 'polish|lektor|dubbing pl|pol'],
   ['ru', 'russian|rus'],
   ['uk', 'ukrainian|ukr'],
   ['ja', 'japanese|jpn|jap'],
@@ -35,15 +35,15 @@ const WORD_LANGUAGES: ReadonlyArray<readonly [code: string, words: string]> = [
   ['ta', 'tamil'],
   ['te', 'telugu'],
   ['ar', 'arabic|ara'],
-  ['tr', 'turkish|türkçe|turkce'],
+  ['tr', 'turkish|türkçe|turkce|tur'],
   ['th', 'thai'],
   ['vi', 'vietnamese'],
-  ['cs', 'czech'],
+  ['cs', 'czech|cze'],
   ['hu', 'hungarian|hun'],
-  ['ro', 'romanian'],
+  ['ro', 'romanian|rum'],
   ['el', 'greek'],
   ['he', 'hebrew'],
-  ['sv', 'swedish'],
+  ['sv', 'swedish|swe'],
   ['da', 'danish'],
   ['no', 'norwegian'],
   ['fi', 'finnish'],
@@ -61,6 +61,8 @@ const WORD_PATTERNS = WORD_LANGUAGES.map(([code, words]) => ({
 
 const FRENCH_SUBTITLES = new RegExp(`${START}(?:vost[ ._-]?(?:french|fr|f)|vost|subfrench|stfr)${END}`, 'iu');
 const VF2 = new RegExp(`${START}vf2${END}`, 'iu');
+const GUESSED_FLAG = /~\s*[\u{1F1E6}-\u{1F1FF}]{2}/gu;
+const MORE_LANGUAGES = /[\u{1F1E6}-\u{1F1FF}]{2}[^\n\u{1F1E6}-\u{1F1FF}]{0,3}\+\d/u;
 const MULTI = new RegExp(`${START}(?:multi|dual)(?:[ ._-]?audio)?${END}(?!${SUBTITLE_SUFFIX})`, 'iu');
 
 // "Subs: French, German", "SUB.ITA.ENG", "Subtitles: 🇫🇷 🇩🇪"
@@ -90,6 +92,10 @@ export interface LanguageInfo {
   subtitles: string[];
   /** The release says "MULTI"/"Dual audio" */
   multi: boolean;
+  /** Languages the addon itself marks as a guess: "~🇫🇷" */
+  guessed: string[];
+  /** The addon shortened its list: "🇫🇷 🇬🇧 +6" */
+  hasMore: boolean;
 }
 
 /** Drops "fr" when "fr-FR" or "fr-CA" is already known. */
@@ -130,19 +136,25 @@ export function parseLanguages(releaseNames: readonly string[], details: string)
   const hasFrenchSubtitles = FRENCH_SUBTITLES.test(text);
   const isSpokenFrench = spoken.some((code) => code.startsWith('fr'));
 
+  const flagText = details.replace(SUBTITLE_LIST, ' ');
+  const guessed = dedupeLanguages(languagesFromFlags((flagText.match(GUESSED_FLAG) ?? []).join(' ')));
+
   // Addons show a French flag for VOSTFR releases, whose audio is not French.
-  const fromFlags = languagesFromFlags(details.replace(SUBTITLE_LIST, ' ')).filter(
+  const fromFlags = languagesFromFlags(flagText.replace(GUESSED_FLAG, ' ')).filter(
     (code) => !(code.startsWith('fr') && hasFrenchSubtitles && !isSpokenFrench && !multi),
   );
 
+  const audio = dedupeLanguages([...spoken, ...fromFlags]);
   return {
-    audio: dedupeLanguages([...spoken, ...fromFlags]),
+    audio,
     subtitles: dedupeLanguages([
       ...WORD_PATTERNS.filter((p) => p.subtitle.test(text) || p.audio.test(subtitleLists)).map((p) => p.code),
       ...languagesFromFlags(subtitleLists),
       ...(hasFrenchSubtitles ? ['fr'] : []),
     ]),
     multi,
+    guessed: guessed.filter((code) => !audio.some((known) => matchesLanguage(code, known))),
+    hasMore: MORE_LANGUAGES.test(flagText),
   };
 }
 

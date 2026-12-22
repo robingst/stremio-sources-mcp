@@ -5,6 +5,7 @@ import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { Availability } from '../src/availability.js';
+import type { Row } from '../src/batch.js';
 import { createServer } from '../src/server.js';
 
 type Route = (body: Record<string, unknown> | null) => unknown;
@@ -32,13 +33,15 @@ async function call(name: string, args: Record<string, unknown> = {}) {
   return { text: content?.text ?? '', isError: result.isError === true, data: result.structuredContent as Availability };
 }
 
+const rowsOf = (result: { data: unknown }) => (result.data as { rows: Row[] }).rows;
+
 beforeEach(async () => {
   configHome = await mkdtemp(join(tmpdir(), 'stremio-sources-'));
   routes = {
     'https://api.strem.io/api/addonCollectionGet': () => ({
       result: { addons: [addon('Main', ADDON, ['stream', 'subtitles']), addon('Broken', 'https://broken.test'), { junk: true }] },
     }),
-    'https://api.strem.io/api/datastoreGet': () => ({ result: [{ removed: false, temp: false, state: { timesWatched: 2 } }] }),
+    'https://api.strem.io/api/datastoreGet': () => ({ result: [{ _id: 'tt1', type: 'movie', removed: false, temp: false, state: { timesWatched: 2 } }] }),
     'https://api.strem.io/api/getUser': () => ({ result: { email: 'someone@example.test' } }),
     'https://api.strem.io/api/logout': () => ({ result: { success: true } }),
     'https://v3-cinemeta.strem.io/catalog/movie/top/search=Dune.json': () => ({
@@ -85,6 +88,7 @@ test('reports languages, qualities, subtitles, library and addon failures', asyn
   expect(data.subtitleLanguages[0]).toEqual({ code: 'fr', name: 'French', count: 2 });
   expect(data.sources.map((s) => s.quality)).toEqual(['2160p', '1080p', '720p']);
   expect(data.addons).toContainEqual({ name: 'Broken', streams: 0, problem: 'HTTP 404' });
+  expect(data.problems).toEqual(['Broken: HTTP 404', '1 installed addon(s) could not be read']);
   expect(text).toMatch(/^AVAILABLE: Dune/);
   expect(text).toContain('1 installed addon(s) could not be read');
 });
@@ -108,7 +112,7 @@ test('filters by language and quality', async () => {
   expect(french.data.sources.map((s) => s.audio)).toEqual([['fr']]);
   const none = await call('check_availability', { imdb_id: 'tt1', language: 'fr', min_quality: '2160p' });
   expect(none.data.isAvailable).toBe(false);
-  expect(none.text).toMatch(/^NOTHING FOUND, but some addons failed.*3 other source/);
+  expect(none.text).toMatch(/^NOTHING FOUND, but the check is incomplete.*3 other source/);
   const main = await call('check_availability', { imdb_id: 'tt1', language: 'fr', min_quality: '2160p', addon: 'Main' });
   expect(main.text).toMatch(/^NOT AVAILABLE with these filters/);
 });
@@ -123,7 +127,7 @@ test('does not promise a language that a streaming service does not state', asyn
 test('does not claim "not available" when an addon failed', async () => {
   delete routes[`${ADDON}/stream/movie/tt1.json`];
   await connect({ STREMIO_AUTH_KEY: 'k' });
-  expect((await call('check_availability', { imdb_id: 'tt1' })).text).toMatch(/^NOTHING FOUND, but some addons failed/);
+  expect((await call('check_availability', { imdb_id: 'tt1' })).text).toMatch(/^NOTHING FOUND, but the check is incomplete/);
 });
 
 test('checks the requested episode', async () => {
@@ -204,4 +208,125 @@ test('offers a new sign-in when the environment key has expired', async () => {
   const result = await call('stremio_connect');
   expect(result.isError).toBe(true);
   expect(result.text).toContain('STREMIO_AUTH_KEY');
+});
+
+test('check_season returns one row per episode, with gaps and future episodes', async () => {
+  routes['https://v3-cinemeta.strem.io/meta/series/tt9.json'] = () => ({
+    meta: {
+      id: 'tt9', name: 'Show', videos: [
+        { season: 2, episode: 3, name: 'Third' }, { season: 2, episode: 1 }, { season: 2, episode: 2 },
+        { season: 2, episode: 4, released: '2999-01-01T00:00:00.000Z' }, { season: 1, episode: 1 },
+      ],
+    },
+  });
+  routes['https://api.strem.io/api/addonCollectionGet'] = () => ({ result: { addons: [addon('Main', ADDON)] } });
+  routes[`${ADDON}/stream/series/tt9%3A2%3A1.json`] = () => ({ streams: [{ title: 'Show.S02E01.FRENCH.1080p', infoHash: 'x' }] });
+  routes[`${ADDON}/stream/series/tt9%3A2%3A2.json`] = () => ({ streams: [] });
+  await connect({ STREMIO_AUTH_KEY: 'k' });
+  const result = await call('check_season', { imdb_id: 'tt9', season: 2, language: 'fr' });
+  expect(rowsOf(result).map((r) => [r.label, r.status])).toEqual([
+    ['S2E1', 'available'], ['S2E2', 'not found'], ['S2E3 Third', 'partial'], ['S2E4', 'not released'],
+  ]);
+  expect(result.text).toContain('1 available, 1 not found, 1 partial, 1 not released');
+  expect((await call('check_season', { imdb_id: 'tt9', season: 7 })).text).toContain('Known seasons: 1, 2');
+});
+
+test('compare_titles keeps the order and survives an unknown title', async () => {
+  routes['https://v3-cinemeta.strem.io/catalog/movie/top/search=Nope.json'] = () => ({ metas: [] });
+  routes['https://v3-cinemeta.strem.io/catalog/series/top/search=Nope.json'] = () => ({ metas: [] });
+  await connect({ STREMIO_AUTH_KEY: 'k' });
+  const rows = rowsOf(await call('compare_titles', { titles: ['Nope', 'Dune (2021)', 'tt1'], language: 'fr' }));
+  expect(rows.map((r) => [r.id, r.status, r.audio])).toEqual([
+    [null, 'title not found', null], ['tt1', 'available', 'French'], ['tt1', 'available', 'French'],
+  ]);
+});
+
+test('preferences are saved, guide the recommendation and hide nothing', async () => {
+  await connect({ STREMIO_AUTH_KEY: 'k' });
+  expect((await call('set_preferences')).text).toContain('no preference');
+  expect((await call('set_preferences', { languages: ['VFF', 'VFF'], subtitles: ['fr'] })).text).toContain('French (France)');
+  expect((await call('set_preferences', { min_quality: '1080p' })).text).toBe('Saved: audio French (France), otherwise subtitles in French, 1080p or better.');
+  const { data } = await call('check_availability', { imdb_id: 'tt1' });
+  expect(data).toMatchObject({ matchingSources: 3, recommendation: { certainty: 'likely', misses: [], source: { audio: ['fr'] } } });
+  expect((await call('set_preferences', { languages: ['klingonish'] })).isError).toBe(true);
+  expect((await call('set_preferences', { reset: true })).text).toBe('Preferences cleared.');
+  expect((await call('set_preferences')).text).toContain('no preference');
+});
+
+test('deduces the original language from Wikidata, and says it is a deduction', async () => {
+  const fetchRoutes = globalThis.fetch;
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) =>
+    url.startsWith('https://query.wikidata.org/')
+      ? Response.json({ results: { bindings: [{ imdb: { value: 'tt1' }, code: { value: 'ko' } }] } })
+      : fetchRoutes(url, init));
+  await connect({ STREMIO_AUTH_KEY: 'k' });
+  const { data, text } = await call('check_availability', { imdb_id: 'tt1', language: 'ko' });
+  expect(data).toMatchObject({ certainty: 'likely', matchingSources: 1, title: { originalLanguage: 'ko' } });
+  expect(text).toMatch(/^PROBABLY AVAILABLE/);
+});
+
+test('what_to_watch checks the library within the time available', async () => {
+  routes['https://api.strem.io/api/datastoreGet'] = () => ({
+    result: [
+      { _id: 'tt1', type: 'movie', name: 'Dune', removed: false, temp: false, _mtime: '2026-01-01', state: { timeOffset: 6_000_000, duration: 9_000_000 } },
+      { _id: 'tt9', type: 'series', name: 'Show', removed: false, temp: false, state: {} },
+      { _id: 'tt404', type: 'movie', name: 'Gone', removed: false, temp: false, state: {} },
+    ],
+  });
+  await connect({ STREMIO_AUTH_KEY: 'k' });
+  const result = await call('what_to_watch', { max_minutes: 60 });
+  expect(rowsOf(result)).toMatchObject([{ id: 'tt1', status: 'available', label: 'Dune (2021): resume at 67%, 50 min' }]);
+  expect(result.text).toContain('1 title(s) left out because their duration is unknown');
+});
+
+test('stops asking an addon that keeps failing', async () => {
+  let requests = 0;
+  const videos = Array.from({ length: 12 }, (_, i) => ({ season: 1, episode: i + 1 }));
+  routes['https://v3-cinemeta.strem.io/meta/series/tt9.json'] = () => ({ meta: { id: 'tt9', name: 'Show', videos } });
+  routes['https://api.strem.io/api/addonCollectionGet'] = () => ({ result: { addons: [addon('Busy', 'https://busy.test')] } });
+  const fetchRoutes = globalThis.fetch;
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (!url.startsWith('https://busy.test')) return fetchRoutes(url, init);
+    requests += 1;
+    return new Response('slow down', { status: 429 });
+  });
+  await connect({ STREMIO_AUTH_KEY: 'k' });
+  const rows = rowsOf(await call('check_season', { imdb_id: 'tt9', season: 1 }));
+  expect(rows).toHaveLength(12);
+  expect(rows.every((r) => r.status === 'unknown')).toBe(true);
+  expect(requests).toBeLessThanOrEqual(5);
+});
+
+test('the request comes before the preferences in the recommendation', async () => {
+  await connect({ STREMIO_AUTH_KEY: 'k' });
+  await call('set_preferences', { languages: ['fr'] });
+  const { data } = await call('check_availability', { imdb_id: 'tt1', min_quality: '2160p' });
+  expect(data.recommendation?.source.quality).toBe('2160p');
+  expect(data.recommendation?.misses).toEqual(['not in a wanted language']);
+});
+
+test('a table never says "not found" when nothing could be asked', async () => {
+  routes['https://api.strem.io/api/addonCollectionGet'] = () => ({ result: { addons: [] } });
+  await connect({ STREMIO_AUTH_KEY: 'k' });
+  expect(rowsOf(await call('compare_titles', { titles: ['tt1'] }))[0]).toMatchObject({ status: 'unknown', comment: 'no installed addon provides streams for this title' });
+});
+
+test('a catalog outage is not a missing title', async () => {
+  await connect({ STREMIO_AUTH_KEY: 'k' });
+  expect(rowsOf(await call('compare_titles', { titles: ['Whatever'] }))[0]?.status).toBe('unknown');
+});
+
+test('a table names the other candidates', async () => {
+  await connect({ STREMIO_AUTH_KEY: 'k' });
+  expect(rowsOf(await call('compare_titles', { titles: ['Dune'] }))[0]?.comment).toContain('could be Dune (1984)');
+});
+
+test('an error message served as a stream is not cached', async () => {
+  routes['https://api.strem.io/api/addonCollectionGet'] = () => ({ result: { addons: [addon('Main', ADDON)] } });
+  const working = routes[`${ADDON}/stream/movie/tt1.json`] as Route;
+  routes[`${ADDON}/stream/movie/tt1.json`] = () => ({ streams: [{ name: 'Main', title: 'Rate limited, invalid token', url: 'https://x.test/a' }] });
+  await connect({ STREMIO_AUTH_KEY: 'k' });
+  expect((await call('check_availability', { imdb_id: 'tt1' })).data.totalSources).toBe(0);
+  routes[`${ADDON}/stream/movie/tt1.json`] = working;
+  expect((await call('check_availability', { imdb_id: 'tt1' })).data.totalSources).toBe(3);
 });

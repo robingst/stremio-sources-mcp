@@ -1,7 +1,5 @@
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
 import * as z from 'zod/v4';
+import { deleteConfig, readConfig, writeConfig } from '../config.js';
 import { fetchJson, HttpError, SessionExpiredError, UserError } from '../http.js';
 import { AddonListSchema, type AddonList } from './addons.js';
 
@@ -31,17 +29,28 @@ export interface LibraryStatus {
 const LinkSchema = z.object({ result: z.object({ code: z.string(), link: z.url({ protocol: /^https$/ }) }) });
 const LinkReadSchema = z.object({ result: z.object({ authKey: z.string().min(1) }) });
 const UserSchema = z.object({ email: z.string().nullish() });
-const LibrarySchema = z.array(
-  z.object({
-    removed: z.boolean().nullish(),
-    temp: z.boolean().nullish(),
-    state: z.object({ timesWatched: z.number().nullish(), lastWatched: z.string().nullish() }).nullish(),
-  }),
-);
+const LibraryItemSchema = z.object({
+  _id: z.string(),
+  name: z.string().catch(''),
+  type: z.string(),
+  removed: z.boolean().nullish(),
+  temp: z.boolean().nullish(),
+  _mtime: z.string().nullish().catch(null),
+  state: z
+    .object({
+      timesWatched: z.number().nullish().catch(null),
+      flaggedWatched: z.number().nullish().catch(null),
+      lastWatched: z.string().nullish().catch(null),
+      timeOffset: z.number().nullish().catch(null),
+      duration: z.number().nullish().catch(null),
+      video_id: z.string().nullish().catch(null),
+    })
+    .nullish(),
+});
+export type LibraryItem = z.infer<typeof LibraryItemSchema>;
 
-export function authFilePath(env: NodeJS.ProcessEnv = process.env): string {
-  return join(env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'stremio-sources-mcp', 'auth.json');
-}
+const AUTH_FILE = 'auth.json';
+const AuthSchema = z.object({ authKey: z.string().min(1) });
 
 async function callApi(method: string, body: Record<string, unknown>): Promise<unknown> {
   const response = (await fetchJson(`${API_URL}/${method}`, { body })) as {
@@ -106,9 +115,19 @@ export class Account {
     return AddonListSchema.parse(result);
   }
 
+  /** The whole library, or only the given ids. Unreadable items are left out. */
+  async library(authKey: string, ids: readonly string[] | 'all'): Promise<LibraryItem[]> {
+    const result = await callApi('datastoreGet', {
+      authKey,
+      collection: 'libraryItem',
+      ids: ids === 'all' ? [] : ids,
+      all: ids === 'all',
+    });
+    return z.array(z.unknown()).parse(result).flatMap((item) => LibraryItemSchema.safeParse(item).data ?? []);
+  }
+
   async libraryStatus(authKey: string, id: string): Promise<LibraryStatus> {
-    const result = await callApi('datastoreGet', { authKey, collection: 'libraryItem', ids: [id], all: false });
-    const item = LibrarySchema.parse(result)[0];
+    const item = (await this.library(authKey, [id]))[0];
     return {
       inLibrary: Boolean(item && !item.removed && !item.temp),
       timesWatched: item?.state?.timesWatched ?? 0,
@@ -132,24 +151,14 @@ export class Account {
   }
 
   async forgetKey(): Promise<void> {
-    await rm(authFilePath(this.env), { force: true });
+    await deleteConfig(AUTH_FILE, this.env);
   }
 
   private async readKey(): Promise<string | null> {
-    try {
-      const content: unknown = JSON.parse(await readFile(authFilePath(this.env), 'utf8'));
-      return z.object({ authKey: z.string().min(1) }).safeParse(content).data?.authKey ?? null;
-    } catch (error) {
-      if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-      throw error;
-    }
+    return AuthSchema.safeParse(await readConfig(AUTH_FILE, this.env)).data?.authKey ?? null;
   }
 
   private async saveKey(authKey: string): Promise<void> {
-    const path = authFilePath(this.env);
-    await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-    // The mode only applies to new files, so start from a fresh one.
-    await rm(path, { force: true });
-    await writeFile(path, `${JSON.stringify({ authKey })}\n`, { mode: 0o600 });
+    await writeConfig(AUTH_FILE, { authKey }, this.env);
   }
 }
